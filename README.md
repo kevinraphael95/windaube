@@ -1,1 +1,1 @@
-https://kevinraphael95.github.io/w/
+https://kevinraphael95.github.io/windaube/
