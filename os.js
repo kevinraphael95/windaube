@@ -5,33 +5,46 @@ const OS = { apps: {}, wins: {}, tasks: {}, z: 10, walls: [
   ['Forêt', 'linear-gradient(135deg,#0b3d2e,#3fa56b)'],
   ['Crépuscule', 'linear-gradient(135deg,#2b1055,#d4527b)']] };
 const $ = s => document.querySelector(s);
-const st = (k, d) => { try { return localStorage.getItem(k) || d; } catch (e) { return d; } };
-const sv = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+
+// --- persistance : 2 clés seulement ---
+const K_CFG = 'windaube-cfg', K_FS = 'windaube-fs';
+const readCfg = () => { try { return JSON.parse(localStorage.getItem(K_CFG)) || {}; } catch (e) { return {}; } };
+const writeCfg = c => { try { localStorage.setItem(K_CFG, JSON.stringify(c)); } catch (e) {} };
+const getCfg = (k, d) => { const v = readCfg()[k]; return v === undefined ? d : v; };
+const setCfg = (k, v) => { const c = readCfg(); c[k] = v; writeCfg(c); };
+const readFs = () => { try { return JSON.parse(localStorage.getItem(K_FS)); } catch (e) { return null; } };
+const writeFs = d => { try { localStorage.setItem(K_FS, JSON.stringify(d)); } catch (e) {} };
 
 OS.register = app => { OS.apps[app.id] = app; };
-// système de fichiers virtuel (localStorage) : f = documents, t = corbeille
+
+// système de fichiers virtuel : f = documents, t = corbeille, r = récents
 OS.fs = {
-  d: (() => { try { return JSON.parse(st('sim-fs', '')); } catch (e) {} })() || { f: { 'fichier1.txt': 'Bonjour !', 'fichier2.txt': '' }, t: {} },
-  save() { sv('sim-fs', JSON.stringify(this.d)); dispatchEvent(new Event('fs')); },
+  d: readFs() || { f: { 'fichier1.txt': 'Bonjour !', 'fichier2.txt': '' }, t: {} },
+  save() { writeFs(this.d); dispatchEvent(new Event('fs')); },
   del(n) { this.d.t[n] = this.d.f[n]; delete this.d.f[n]; this.save(); },
   restore(n) { let m = n; while (m in this.d.f) m = 'copie de ' + m; this.d.f[m] = this.d.t[n]; delete this.d.t[n]; this.save(); },
   purge(n) { delete this.d.t[n]; this.save(); },
-  touch(n) { const r = (this.d.r || []).filter(x => x !== n); r.unshift(n); this.d.r = r.slice(0, 20); sv('sim-fs', JSON.stringify(this.d)); }
+  touch(n) { const r = (this.d.r || []).filter(x => x !== n); r.unshift(n); this.d.r = r.slice(0, 20); writeFs(this.d); }
 };
+
 // sauvegarde / chargement de tous les réglages dans un fichier settings.json
-OS.keys = ['sim-user', 'sim-wall', 'sim-icons', 'sim-fs', 'sim-notepad'];
 OS.exportCfg = () => {
-  const o = {}; OS.keys.forEach(k => { try { const v = localStorage.getItem(k); if (v !== null) o[k] = v; } catch (e) {} });
+  const o = { cfg: readCfg(), fs: OS.fs.d };
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(o, null, 2)], { type: 'application/json' }));
   a.download = 'settings.json'; a.click();
 };
-OS.importCfg = (o, reload = true) => { OS.keys.forEach(k => typeof o[k] === 'string' && sv(k, o[k])); if (reload) location.reload(); };
+OS.importCfg = (o, reload = true) => {
+  if (o && o.cfg) writeCfg(o.cfg);
+  if (o && o.fs) { OS.fs.d = o.fs; writeFs(o.fs); }
+  if (reload) location.reload();
+};
+
 // appelle f() tout de suite puis à chaque changement de fichiers, tant que box est affichée
 OS.onFs = (box, f) => { const h = () => box.isConnected ? f() : removeEventListener('fs', h); addEventListener('fs', h); f(); };
-OS.user = () => st('sim-user', 'kévin');
-OS.setUser = n => sv('sim-user', n.trim() || 'kévin');
-OS.setWall = i => { sv('sim-wall', i); document.documentElement.style.setProperty('--wp', OS.walls[i][1]); };
+OS.user = () => getCfg('user', 'kévin');
+OS.setUser = n => setCfg('user', n.trim() || 'kévin');
+OS.setWall = i => { setCfg('wall', i); document.documentElement.style.setProperty('--wp', OS.walls[i][1]); };
 
 OS.open = (id, arg) => {
   const app = OS.apps[id]; if (!app) return;
@@ -130,10 +143,10 @@ OS.tick = () => {
 };
 
 OS.boot = () => {
-  OS.setWall(+st('sim-wall', 0));
+  OS.setWall(+getCfg('wall', 0));
   const start = $('#start');
   const toggle = v => { start.hidden = !(v ?? start.hidden); $('#startbtn').classList.toggle('on', !start.hidden); if (!start.hidden) $('#usr span').textContent = OS.user(); };
-  let pos = {}; try { pos = JSON.parse(st('sim-icons', '{}')); } catch (e) {}
+  let pos = getCfg('icons', {}) || {};
   let idx = 0;
   // icônes de bureau déplaçables (alignées sur une grille, positions sauvegardées)
   const icon = (id, ic, name, f) => {
@@ -159,7 +172,7 @@ OS.boot = () => {
         const x = Math.max(0, Math.min(innerWidth - 84, Math.round((d.offsetLeft - 8) / 86) * 86 + 8));
         const y = Math.max(0, Math.min(innerHeight - 132, Math.round((d.offsetTop - 8) / 94) * 94 + 8));
         d.style.left = x + 'px'; d.style.top = y + 'px';
-        pos[id] = [x, y]; sv('sim-icons', JSON.stringify(pos));
+        pos[id] = [x, y]; setCfg('icons', pos);
       };
     };
     d.onclick = () => { if (!moved && matchMedia('(pointer:coarse)').matches) f(); };
