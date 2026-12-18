@@ -16,12 +16,12 @@ const loadApp = async n => {
 (async () => {
   for (const n of APPS) await loadApp(n);
   // 1er lancement : on lit settings.json (dossier du site) comme réglages de départ
-  if (!st('sim-init', '')) {
+  if (!getCfg('init', '')) {
     try {
       const r = await fetch('settings.json');
-      if (r.ok) { OS.importCfg(await r.json(), false); try { OS.fs.d = JSON.parse(st('sim-fs', '')) || OS.fs.d; } catch (e) {} }
+      if (r.ok) OS.importCfg(await r.json(), false);
     } catch (e) {}
-    sv('sim-init', '1');
+    setCfg('init', '1');
   }
   OS.boot();
 })();
