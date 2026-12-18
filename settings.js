@@ -31,7 +31,7 @@ OS.register({
       if (n === 'Personnalisation') {
         p.innerHTML = '<div>Arrière-plan</div><div class="sw"></div>';
         const sw = p.querySelector('.sw');
-        const mark = () => [...sw.children].forEach((b, i) => b.classList.toggle('on', i === +st('sim-wall', 0)));
+        const mark = () => [...sw.children].forEach((b, i) => b.classList.toggle('on', i === +getCfg('wall', 0)));
         OS.walls.forEach(([w, bg], i) => {
           const b = document.createElement('button'); b.className = 'wp'; b.title = w; b.style.background = bg;
           b.onclick = () => { OS.setWall(i); mark(); }; sw.appendChild(b);
@@ -46,7 +46,7 @@ OS.register({
         const fi = document.createElement('input'); fi.type = 'file'; fi.accept = '.json'; fi.hidden = true;
         fi.onchange = async () => { try { OS.importCfg(JSON.parse(await fi.files[0].text())); } catch (e) { alert('Fichier invalide'); } };
         p.appendChild(fi); btn('Importer un settings.json', () => fi.click());
-        btn('Réinitialiser le simulateur', () => { if (confirm('Tout effacer (fichiers, réglages, positions) ?')) { try { localStorage.clear(); } catch (e) {} sv('sim-init', '1'); location.reload(); } });
+        btn('Réinitialiser le simulateur', () => { if (confirm('Tout effacer (fichiers, réglages, positions) ?')) { try { localStorage.clear(); } catch (e) {} setCfg('init', '1'); location.reload(); } });
       } else p.innerHTML = '<div>Cette section n’est pas encore disponible.</div>';
     };
     home();
