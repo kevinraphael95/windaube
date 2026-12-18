@@ -29,7 +29,7 @@ OS.register({
       tabs.forEach(t => { const u = t.h[t.i], on = t === cur; t.home.hidden = !(on && !u); t.frame.hidden = !(on && u); });
       ad.value = cur.h[cur.i]; $$('.bk').disabled = cur.i < 1; $$('.fw').disabled = cur.i >= cur.h.length - 1;
     };
-    const mode = () => st('sim-pmode', 'auto');   // auto | on | off
+    const mode = () => getCfg('pmode', 'auto');   // auto | on | off
     // proxys publics gratuits (essayés dans l'ordre) : ils renvoient le HTML de la page, qu'on affiche dans le cadre
     const PROX = ['https://api.allorigins.win/raw?url=', 'https://corsproxy.io/?url=', 'https://api.codetabs.com/v1/proxy?quest='];
     const SB_D = 'allow-scripts allow-same-origin allow-forms allow-popups allow-downloads', SB_P = 'allow-scripts allow-forms allow-popups';
@@ -78,7 +78,7 @@ OS.register({
     $$('.rl').onclick = () => load(cur);
     $$('.hm').onclick = () => go('');
     $$('.px').onclick = e => {
-      const r = e.currentTarget.getBoundingClientRect(), set = m => () => { sv('sim-pmode', m); load(cur); };
+      const r = e.currentTarget.getBoundingClientRect(), set = m => () => { setCfg('pmode', m); load(cur); };
       OS.menu([['Auto : sites compatibles en direct, le reste via proxy' + (mode() === 'auto' ? ' ✓' : ''), set('auto')], ['Toujours via le proxy' + (mode() === 'on' ? ' ✓' : ''), set('on')], ['Jamais de proxy' + (mode() === 'off' ? ' ✓' : ''), set('off')]], r.left, r.bottom);
     };
     $$('.ex').onclick = () => { const u = cur.h[cur.i]; if (u) window.open(u, '_blank', 'noopener'); };
