@@ -42,7 +42,7 @@ OS.register({
     const digit = ch => {
       const on = SEG_ON[ch] || '';
       return '<svg width="20" height="36" viewBox="0 0 13 23" style="display:inline-block;margin:0 1px">' +
-        Object.keys(SEG_POLY).map(k => `<polygon points="${SEG_POLY[k]}" fill="${on.includes(k) ? '#ff0000' : '#3a0000'}"/>`).join('') + '</svg>';
+        Object.keys(SEG_POLY).map(k => `<polygon points="${SEG_POLY[k]}" fill="${on.includes(k) ? '#ff0000' : '#2a0000'}"/>`).join('') + '</svg>';
     };
     const led = n => {
       n = Math.max(-99, Math.min(999, n));
@@ -132,7 +132,7 @@ OS.register({
       const pad = Math.max(2, Math.round(S * 0.14));
       let html = '';
       for (const c of cells) {
-        let style = `width:${S}px;height:${S}px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;font:bold ${fs}px "Segoe UI",Arial,sans-serif;cursor:default;padding:${pad}px;`;
+        let style = `width:${S}px;height:${S}px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;font:bold ${fs}px 'Segoe UI',Arial,sans-serif;cursor:default;padding:${pad}px;`;
         let inner = '';
         const showMine = over && !won && c.m && !c.f;
         const wrongFlag = over && !won && c.f && !c.m;
