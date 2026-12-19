@@ -1,5 +1,5 @@
 OS.register({
-  id: 'explorer', name: 'Explorateur de fichiers', icon: '📁', w: 880, h: 540,
+  id: 'explorer', name: 'Explorateur de fichiers', icon: '📁', w: 940, h: 560,
   render(box) {
     const F = [['Bureau', '🖥️'], ['Documents', '📄'], ['Images', '🖼️'], ['Musique', '🎵'], ['Objets 3D', '🧊'], ['Téléchargements', '⬇️'], ['Vidéos', '🎞️']];
     box.style.position = 'relative'; box.tabIndex = 0; box.style.outline = 'none';
@@ -14,29 +14,37 @@ OS.register({
         <button class="ct">Couper</button>
         <button class="ps">Coller</button>
         <button class="rd" title="Parcourir un vrai dossier de ton PC (Chrome / Edge)">💽 Disque réel</button>
-        <input class="q" placeholder="Rechercher" style="margin-left:auto;width:170px;padding:4px 8px;border:1px solid #ccc;border-radius:3px">
       </div>
       <div class="tb ex-addr">
         <button class="bk" title="Précédent">←</button>
         <button class="fw" title="Suivant">→</button>
         <button class="up" title="Dossier parent">↑</button>
-        <div class="path" style="flex:1;padding:4px 8px;background:#fafafa;border:1px solid #ddd;border-radius:3px;font-size:12px"></div>
+        <div class="path" style="flex:1;padding:4px 8px;background:#fff;border:1px solid #d9d9d9;font-size:12px;white-space:nowrap;overflow:hidden"></div>
+        <input class="q" style="width:220px;padding:4px 8px;border:1px solid #d9d9d9;font-size:12px">
       </div>
-      <div class="ex-main"><nav></nav><section></section></div>
-      <div class="ex-st" style="padding:4px 10px;font-size:11px;color:#666;border-top:1px solid #ddd;background:#f7f7f7"></div>`;
+      <div class="ex-main"><nav></nav><section style="overflow:auto"></section></div>
+      <div class="ex-st" style="display:flex;align-items:center;gap:4px;padding:3px 10px;font-size:12px;color:#444;border-top:1px solid #ddd;background:#fff">
+        <span class="sl" style="flex:1;white-space:pre"></span>
+        <button class="vd" title="Afficher les détails" style="padding:0 6px">▤</button>
+        <button class="vi" title="Grandes icônes" style="padding:0 6px">▦</button>
+      </div>`;
 
     const $$ = s => box.querySelector(s);
 
     /* ---------- état ---------- */
     let loc = 'Accès rapide', hist = [], fut = [], q = '', sel = null, clip = null, drag = null;
-    let cnt = 0, rtok = 0, realName = null;
-    const realH = new Map();
+    let cnt = 0, rtok = 0, realName = null, dirty = false;
+    let view = getCfg('ex-view', 'd'); if (view !== 'd' && view !== 'i') view = 'd';
+    let sort = { k: 'n', asc: true };
+    const realH = new Map(), realEnts = new Map();
 
     /* ---------- données ---------- */
-    // Fichiers : OS.fs.d.f, clé = chemin ("nom" pour la racine de Documents, sinon "Dossier/Sous/nom").
-    // Dossiers créés : OS.fs.d.x.dirs (liste de chemins). Les 7 dossiers de base sont fixes.
+    // Fichiers : OS.fs.d.f, clé = chemin ("nom" à la racine de Documents, sinon "Dossier/Sous/nom").
+    // Dossiers créés : OS.fs.d.x.dirs. Dates : OS.fs.d.x.meta.
     const files = () => OS.fs.d.f;
-    const dirs = () => { const d = OS.fs.d; if (!d.x) d.x = {}; if (!d.x.dirs) d.x.dirs = []; return d.x.dirs; };
+    const X = () => { const d = OS.fs.d; if (!d.x) d.x = {}; if (!d.x.dirs) d.x.dirs = []; if (!d.x.meta) d.x.meta = {}; return d.x; };
+    const dirs = () => X().dirs;
+    const meta = () => X().meta;
     const isF = l => F.some(f => f[0] === l);
     const isReal = l => l.startsWith('@');
     const isDir = p => isF(p) || dirs().includes(p);
@@ -64,27 +72,51 @@ OS.register({
     const TXT = ['txt', 'md', 'json', 'js', 'css', 'html', 'csv', 'log', 'xml', 'ini', 'py', 'yml', 'yaml'];
     const ext = n => n.includes('.') ? n.split('.').pop().toLowerCase() : '';
     const iconFor = n => { const e = ext(n); return IMG.includes(e) ? '🖼️' : ['mp3', 'wav', 'ogg', 'flac'].includes(e) ? '🎵' : ['mp4', 'webm', 'mkv', 'avi'].includes(e) ? '🎞️' : '📄'; };
-    const fmt = n => n === undefined ? '' : n < 1024 ? n + ' o' : n < 1048576 ? (n / 1024).toFixed(1) + ' Ko' : (n / 1048576).toFixed(1) + ' Mo';
+    const typeOf = n => { const e = ext(n); return e === 'txt' ? 'Document texte' : e ? 'Fichier ' + e.toUpperCase() : 'Fichier'; };
+    const sizeStr = n => (n === 0 ? 0 : Math.max(1, Math.ceil(n / 1024))).toLocaleString('fr-FR') + ' Ko';
+    const sizeLong = n => n < 1024 ? n + ' o' : n < 1048576 ? (n / 1024).toFixed(1).replace('.', ',') + ' Ko' : (n / 1048576).toFixed(1).replace('.', ',') + ' Mo';
+    const fmtDate = t => new Date(t).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).replace(',', '');
     const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const m = s => !q || s.toLowerCase().includes(q);
+    const hash = s => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return h + ':' + s.length; };
+    // date de modification : détecte aussi les modifs faites depuis le bloc-notes
+    const mtime = k => {
+      const mm = meta(), h = hash(files()[k] || ''); let e = mm[k];
+      if (!e) { e = mm[k] = { t: Date.now(), h }; dirty = true; }
+      else if (e.h !== h) { e.t = Date.now(); e.h = h; dirty = true; }
+      return e.t;
+    };
+    const dirTime = p => { const mm = meta(); let e = mm['/' + p]; if (!e) { e = mm['/' + p] = { t: Date.now() }; dirty = true; } return e.t; };
 
     const el = (p, c, t) => { const e = document.createElement('div'); e.className = c; if (t !== undefined) e.textContent = t; p.appendChild(e); return e; };
-    const note = t => { $$('.ex-st').textContent = t; };
+    const note = t => { $$('.sl').textContent = t; };
     const ro = () => note('Disque réel : lecture seule (copie un fichier texte dans Documents via clic droit).');
-    const selLabel = () => !sel ? '' : sel.t === 'f' ? dispName(sel.id) : sel.t === 'd' ? baseName(sel.id) : sel.id;
-    const stat = () => note(cnt + ' élément(s)' + (sel ? ' · sélectionné : ' + selLabel() : '') + (clip ? ' · presse-papiers : ' + (clip.mode === 'cut' ? 'coupé' : 'copié') : ''));
+    const stat = () => {
+      let t = cnt + ' élément(s)';
+      if (sel) {
+        t += '\u2003\u20031 élément sélectionné';
+        if (sel.t === 'f' && sel.id in files()) t += ' ' + sizeLong(files()[sel.id].length);
+      }
+      if (clip) t += '\u2003\u2003' + (clip.mode === 'cut' ? '✂ coupé' : '⧉ copié');
+      note(t);
+    };
 
     /* ---------- opérations sur l'arborescence ---------- */
-    const remapRecent = (a, b) => { const d = OS.fs.d; if (d.r) d.r = d.r.map(k => k === a ? b : k); };
+    const remapKey = (a, b) => {
+      const d = OS.fs.d; if (d.r) d.r = d.r.map(k => k === a ? b : k);
+      const mm = meta(); if (mm[a]) { mm[b] = mm[a]; delete mm[a]; }
+    };
     const renameTree = (oldP, newP) => {
-      const ds = dirs(); OS.fs.d.x.dirs = ds.map(p => under(p, oldP) ? newP + p.slice(oldP.length) : p);
+      const ds = dirs(), mm = meta();
+      OS.fs.d.x.dirs = ds.map(p => under(p, oldP) ? newP + p.slice(oldP.length) : p);
+      Object.keys(mm).forEach(k => { if (k[0] === '/' && under(k.slice(1), oldP)) { mm['/' + newP + k.slice(1 + oldP.length)] = mm[k]; delete mm[k]; } });
       const f = files();
-      Object.keys(f).forEach(k => { if (k.startsWith(oldP + '/')) { const nk = newP + k.slice(oldP.length); f[nk] = f[k]; delete f[k]; remapRecent(k, nk); } });
+      Object.keys(f).forEach(k => { if (k.startsWith(oldP + '/')) { const nk = newP + k.slice(oldP.length); f[nk] = f[k]; delete f[k]; remapKey(k, nk); } });
     };
     const moveFile = (k, dest) => {
       if (dirOfFile(k) === dest) return;
       const nk = keyOf(dest, uniq(dest, dispName(k)));
-      files()[nk] = files()[k]; delete files()[k]; remapRecent(k, nk);
+      files()[nk] = files()[k]; delete files()[k]; remapKey(k, nk);
     };
     const moveDir = (p, dest) => {
       if (!p.includes('/') || under(dest, p) || parentDir(p) === dest) return;
@@ -135,7 +167,7 @@ OS.register({
           const dir = dirOfFile(sel.id);
           if (taken(dir, nn)) return note('Ce nom existe déjà.');
           const nk = keyOf(dir, nn);
-          files()[nk] = files()[sel.id]; delete files()[sel.id]; remapRecent(sel.id, nk);
+          files()[nk] = files()[sel.id]; delete files()[sel.id]; remapKey(sel.id, nk);
           sel = { t: 'f', id: nk }; OS.fs.save();
         } else if (sel.t === 'd') {
           if (!sel.id.includes('/')) return note('Les dossiers système ne peuvent pas être renommés.');
@@ -170,16 +202,15 @@ OS.register({
         if (!isDir(loc)) return note('Ouvre d’abord un dossier pour coller.');
         const ok = clip.t === 'f' ? clip.id in files() : isDir(clip.id);
         if (!ok) { clip = null; return stat(); }
-        const dest = loc;
-        if (clip.mode === 'cut') { doMove(clip, dest); clip = null; return; }
-        if (clip.t === 'f') copyFile(clip.id, dest); else copyDir(clip.id, dest);
+        if (clip.mode === 'cut') { doMove(clip, loc); clip = null; return; }
+        if (clip.t === 'f') copyFile(clip.id, loc); else copyDir(clip.id, loc);
         OS.fs.save();
       },
       openSel() {
         if (!sel) return;
         if (sel.t === 'f') act.openFile(sel.id);
         else if (sel.t === 'd') go(sel.id);
-        else if (sel.t === 'rd' || sel.t === 'rf') { const h = realEnts.get(sel.id); if (h) h.__open(); }
+        else { const h = realEnts.get(sel.id); if (h && h.__open) h.__open(); }
       }
     };
 
@@ -193,9 +224,9 @@ OS.register({
       if (loc.includes('/')) return loc.slice(0, loc.lastIndexOf('/'));
       return isF(loc) ? 'Ce PC' : 'Accès rapide';
     };
+    const setView = v => { view = v; setCfg('ex-view', v); draw(); };
 
     /* ---------- disque réel (lecture seule) ---------- */
-    const realEnts = new Map();
     const pickReal = async () => {
       if (!window.showDirectoryPicker) return note('Navigateur non compatible : utilise Chrome ou Edge.');
       try {
@@ -212,14 +243,17 @@ OS.register({
       files()[n] = await f.text(); OS.fs.save();
       return n;
     };
+    const overlay = (css, html) => {
+      const o = document.createElement('div');
+      o.style.cssText = 'position:absolute;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;' + css;
+      if (html) o.innerHTML = html;
+      box.appendChild(o); return o;
+    };
     const preview = async h => {
       const f = await h.getFile(), url = URL.createObjectURL(f);
-      const o = document.createElement('div');
-      o.style.cssText = 'position:absolute;inset:0;z-index:5;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;cursor:pointer';
-      o.innerHTML = '<img style="max-width:96%;max-height:96%;object-fit:contain">';
+      const o = overlay('background:rgba(0,0,0,.85);cursor:pointer', '<img style="max-width:96%;max-height:96%;object-fit:contain">');
       o.firstChild.src = url;
       o.onclick = () => { o.remove(); URL.revokeObjectURL(url); };
-      box.appendChild(o);
     };
     const openReal = async h => {
       try {
@@ -230,50 +264,58 @@ OS.register({
       } catch (err) { note('Erreur : ' + err.message); }
     };
 
-    async function drawReal(main) {
-      const tok = rtok, h = realH.get(loc);
-      cnt = 0;
-      if (!h) { el(main, 'ex-e', 'Dossier inaccessible.'); return stat(); }
-      el(main, 'ex-e', 'Chargement…');
-      const ents = [];
-      try { for await (const e of h.values()) ents.push(e); }
-      catch (err) { if (tok !== rtok) return; main.innerHTML = ''; el(main, 'ex-e', 'Accès refusé : ' + err.message); return; }
-      const list = ents.filter(e => m(e.name)).sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'directory' ? -1 : 1) || a.name.localeCompare(b.name, 'fr'));
-      const sizes = new Map();
-      await Promise.all(list.filter(e => e.kind === 'file').slice(0, 300).map(async e => { try { sizes.set(e.name, (await e.getFile()).size); } catch (_) {} }));
-      if (tok !== rtok) return;
-      main.innerHTML = ''; realEnts.clear();
-      list.forEach(e => {
-        const d = e.kind === 'directory';
-        const enter = () => { const np = loc + '/' + e.name; realH.set(np, e); go(np); };
-        e.__open = d ? enter : () => openReal(e);
-        realEnts.set(e.name, e);
-        item(main, { t: d ? 'rd' : 'rf', id: e.name, name: e.name, icon: d ? '📁' : iconFor(e.name), info: d ? '' : fmt(sizes.get(e.name)) }, {
-          open: e.__open,
-          menu: () => d ? [['Ouvrir', enter]] : [['Ouvrir / aperçu', () => openReal(e)], ['Importer dans Documents', async () => { try { const n = await importReal(e); if (n) note('Importé : ' + n); } catch (err) { note('Erreur : ' + err.message); } }]]
-        });
-      });
-      cnt = list.length;
-      if (!cnt) el(main, 'ex-e', 'Ce dossier est vide.');
-      stat();
-    }
-
-    /* ---------- rendu ---------- */
-    const select = (o, r) => {
-      sel = { t: o.t, id: o.id };
-      box.querySelectorAll('.ex-f.on').forEach(x => x.classList.remove('on'));
-      r.classList.add('on'); stat();
+    /* ---------- propriétés ---------- */
+    const props = o => {
+      const where = o.real ? 'Disque réel\\' + loc.slice(1).replace(/\//g, '\\')
+        : 'Ce PC' + (o.t === 'f' ? '\\' + dirOfFile(o.id).replace(/\//g, '\\') : o.id.includes('/') ? '\\' + parentDir(o.id).replace(/\//g, '\\') : '');
+      const rows = [['Type', o.type], ['Emplacement', where]];
+      if (o.size != null) rows.push(['Taille', sizeLong(o.size)]);
+      if (o.t === 'd') rows.push(['Contenu', count(o.id) + ' élément(s)']);
+      if (o.date) rows.push(['Modifié le', fmtDate(o.date)]);
+      const ov = overlay('background:rgba(0,0,0,.15)');
+      const p = document.createElement('div');
+      p.style.cssText = 'background:#f0f0f0;border:1px solid #888;box-shadow:0 6px 24px rgba(0,0,0,.35);padding:14px 16px;width:340px;font-size:13px';
+      p.innerHTML = '<div style="display:flex;align-items:center;gap:10px;padding-bottom:10px;border-bottom:1px solid #ccc;margin-bottom:10px"><span style="font-size:30px"></span><b style="word-break:break-all"></b></div><table style="width:100%;border-collapse:collapse"></table><div style="text-align:right;margin-top:14px"><button>Fermer</button></div>';
+      p.querySelector('span').textContent = o.icon; p.querySelector('b').textContent = o.name;
+      const tb = p.querySelector('table');
+      rows.forEach(([a, b]) => { const tr = tb.insertRow(); tr.insertCell().textContent = a; tr.insertCell().textContent = b; tr.cells[0].style.cssText = 'color:#666;padding:3px 10px 3px 0;white-space:nowrap;vertical-align:top'; tr.cells[1].style.cssText = 'word-break:break-all'; });
+      p.querySelector('button').onclick = () => ov.remove();
+      ov.onclick = e => { if (e.target === ov) ov.remove(); };
+      ov.appendChild(p);
     };
 
-    const item = (p, o, fn) => {
-      const r = el(p, 'row ex-f' + (sel && sel.t === o.t && sel.id === o.id ? ' on' : ''));
-      r.style.cssText = 'display:flex;align-items:center;gap:8px;padding:6px 10px;cursor:pointer;border-bottom:1px solid #f0f0f0';
-      r.innerHTML = '<span style="font-size:18px"></span><span style="flex:1"></span><small style="color:#888"></small>';
-      r.children[0].textContent = o.icon; r.children[1].textContent = o.name; r.children[2].textContent = o.info || '';
-      if (o.where) el(r, 'ex-w', o.where);
+    /* ---------- rendu ---------- */
+    const COLS = 'minmax(170px,1fr) 150px 140px 90px';
+    const paint = (r, on) => { r.classList.toggle('on', on); r.style.background = on ? '#cce8ff' : ''; r.style.outline = on ? '1px solid #99d1ff' : 'none'; r.dataset.on = on ? '1' : ''; };
+    const select = (o, r) => {
+      sel = { t: o.t, id: o.id };
+      box.querySelectorAll('.ex-f').forEach(x => paint(x, false));
+      paint(r, true); stat();
+    };
+
+    const item = (p, o) => {
+      const r = el(p, 'row ex-f');
+      if (view === 'd') {
+        r.style.cssText = 'display:grid;grid-template-columns:' + COLS + ';align-items:center;padding:3px 10px;cursor:default;font-size:13px;min-height:24px';
+        const n = el(r, ''); n.style.cssText = 'display:flex;align-items:center;gap:8px;overflow:hidden;white-space:nowrap';
+        const ic = document.createElement('span'); ic.style.fontSize = '17px'; ic.textContent = o.icon; n.appendChild(ic);
+        const nm = document.createElement('span'); nm.style.cssText = 'overflow:hidden;text-overflow:ellipsis'; nm.textContent = o.name; n.appendChild(nm);
+        if (o.where) { const w = document.createElement('small'); w.style.cssText = 'color:#888;margin-left:6px'; w.textContent = o.where; n.appendChild(w); }
+        const cell = (t, css) => { const c = document.createElement('span'); c.textContent = t; c.style.cssText = 'color:#555;padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' + (css || ''); r.appendChild(c); };
+        cell(o.date ? fmtDate(o.date) : ''); cell(o.type); cell(o.size != null ? sizeStr(o.size) : '', 'text-align:right');
+      } else {
+        r.style.cssText = 'width:108px;padding:6px 4px;text-align:center;cursor:default;font-size:12px';
+        const ic = el(r, ''); ic.style.cssText = 'font-size:38px;line-height:46px'; ic.textContent = o.icon;
+        const nm = el(r, ''); nm.style.cssText = 'word-break:break-word;max-height:2.6em;overflow:hidden'; nm.textContent = o.name;
+      }
+      r.title = o.name;
+      const on = !!(sel && sel.t === o.t && sel.id === o.id);
+      paint(r, on);
+      r.onmouseenter = () => { if (!r.dataset.on) r.style.background = '#e5f3ff'; };
+      r.onmouseleave = () => { if (!r.dataset.on) r.style.background = ''; };
       r.onclick = () => select(o, r);
-      r.ondblclick = fn.open;
-      r.oncontextmenu = e => { e.preventDefault(); e.stopPropagation(); select(o, r); OS.menu(fn.menu(), e.clientX, e.clientY); };
+      r.ondblclick = o.open;
+      r.oncontextmenu = e => { e.preventDefault(); e.stopPropagation(); select(o, r); OS.menu([...o.menu(), ['Propriétés', () => props(o)]], e.clientX, e.clientY); };
       const movable = o.t === 'f' || (o.t === 'd' && o.id.includes('/'));
       if (movable) {
         r.draggable = true;
@@ -281,11 +323,40 @@ OS.register({
         r.ondragend = () => { drag = null; };
       }
       if (o.t === 'd') {
-        r.ondragover = e => { if (drag) { e.preventDefault(); r.style.background = '#e5f1fb'; } };
-        r.ondragleave = () => { r.style.background = ''; };
-        r.ondrop = e => { e.preventDefault(); r.style.background = ''; if (drag) { const it = drag; drag = null; doMove(it, o.id); } };
+        r.ondragover = e => { if (drag) { e.preventDefault(); r.style.background = '#cfe6fb'; } };
+        r.ondragleave = () => { r.style.background = r.dataset.on ? '#cce8ff' : ''; };
+        r.ondrop = e => { e.preventDefault(); if (drag) { const it = drag; drag = null; doMove(it, o.id); } };
       }
       return r;
+    };
+
+    const cmp = (a, b) => {
+      const da = a.t === 'd' || a.t === 'rd', db = b.t === 'd' || b.t === 'rd';
+      if (da !== db) return da ? -1 : 1;
+      const nm = a.name.localeCompare(b.name, 'fr', { numeric: true });
+      let r = 0;
+      if (sort.k === 'n') r = nm;
+      else if (sort.k === 'd') r = (a.date || 0) - (b.date || 0);
+      else if (sort.k === 't') r = a.type.localeCompare(b.type, 'fr');
+      else r = (a.size || 0) - (b.size || 0);
+      return (sort.asc ? r : -r) || nm;
+    };
+
+    const head = p => {
+      const h = el(p, 'ex-hd');
+      h.style.cssText = 'display:grid;grid-template-columns:' + COLS + ';padding:0 10px;font-size:12px;color:#4c607a;border-bottom:1px solid #e5e5e5;position:sticky;top:0;background:#fff;z-index:1';
+      [['n', 'Nom'], ['d', 'Modifié le'], ['t', 'Type'], ['s', 'Taille']].forEach(([k, t]) => {
+        const c = el(h, ''); c.style.cssText = 'padding:6px 8px;cursor:pointer;border-right:1px solid #e5e5e5;' + (k === 's' ? 'text-align:right;' : '');
+        c.textContent = t + (sort.k === k ? (sort.asc ? '  ▲' : '  ▼') : '');
+        c.onmouseenter = () => { c.style.background = '#d9ebf9'; }; c.onmouseleave = () => { c.style.background = ''; };
+        c.onclick = () => { sort = { k, asc: sort.k === k ? !sort.asc : true }; draw(); };
+      });
+    };
+
+    const list = (main, objs, header = true) => {
+      objs.sort(cmp);
+      if (view === 'd') { if (header) head(main); objs.forEach(o => item(main, o)); }
+      else { const g = el(main, ''); g.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;padding:8px'; objs.forEach(o => item(g, o)); }
     };
 
     const tile = (p, n, ic, sub, target) => {
@@ -295,28 +366,66 @@ OS.register({
       t.ondblclick = () => go(target || n);
     };
 
-    const fileMenu = k => [['Ouvrir', () => act.openFile(k)], ['Copier', () => act.copy()], ['Couper', () => act.cut()], ['Renommer', () => act.rename()], ['Supprimer', () => act.del()]];
-    const dirMenu = p => p.includes('/')
-      ? [['Ouvrir', () => go(p)], ['Copier', () => act.copy()], ['Couper', () => act.cut()], ['Renommer', () => act.rename()], ['Supprimer', () => act.del()]]
-      : [['Ouvrir', () => go(p)]];
+    const fileObj = (k, where) => {
+      const o = { t: 'f', id: k, name: dispName(k), icon: iconFor(k), date: mtime(k), type: typeOf(k), size: (files()[k] || '').length, where, open: () => act.openFile(k) };
+      o.menu = () => [['Ouvrir', o.open], ['Couper', () => act.cut()], ['Copier', () => act.copy()], ['Supprimer', () => act.del()], ['Renommer', () => act.rename()]];
+      return o;
+    };
+    const dirObj = p => {
+      const o = { t: 'd', id: p, name: baseName(p), icon: '📁', date: dirTime(p), type: 'Dossier de fichiers', size: null, open: () => go(p) };
+      o.menu = () => p.includes('/')
+        ? [['Ouvrir', o.open], ['Couper', () => act.cut()], ['Copier', () => act.copy()], ['Supprimer', () => act.del()], ['Renommer', () => act.rename()]]
+        : [['Ouvrir', o.open]];
+      return o;
+    };
 
     function drawPath() {
       const pe = $$('.path'); pe.innerHTML = '';
       const seg = (t, target) => {
         const s = document.createElement('span'); s.textContent = t;
-        if (target) { s.style.cursor = 'pointer'; s.onmouseenter = () => { s.style.textDecoration = 'underline'; }; s.onmouseleave = () => { s.style.textDecoration = ''; }; s.onclick = () => go(target); }
+        if (target) { s.style.cursor = 'pointer'; s.onmouseenter = () => { s.style.background = '#e5f3ff'; }; s.onmouseleave = () => { s.style.background = ''; }; s.onclick = () => go(target); }
         pe.appendChild(s);
       };
-      const sep = () => pe.appendChild(document.createTextNode(' › '));
+      const sep = () => { const s = document.createElement('span'); s.textContent = ' › '; s.style.color = '#888'; pe.appendChild(s); };
+      pe.appendChild(document.createTextNode(isReal(loc) ? '💽 ' : loc === 'Accès rapide' ? '⭐ ' : '💻 '));
       if (isReal(loc)) {
-        seg('Disque réel');
+        sep(); seg('Disque réel');
         const parts = loc.slice(1).split('/');
         parts.forEach((p, i) => { sep(); seg(p, '@' + parts.slice(0, i + 1).join('/')); });
       } else if (isDir(loc)) {
-        seg('Ce PC', 'Ce PC');
+        sep(); seg('Ce PC', 'Ce PC');
         const parts = loc.split('/');
         parts.forEach((p, i) => { sep(); seg(p, parts.slice(0, i + 1).join('/')); });
-      } else seg(loc);
+      } else { sep(); seg(loc); }
+      sep();
+    }
+
+    async function drawReal(main) {
+      const tok = rtok, h = realH.get(loc);
+      cnt = 0;
+      if (!h) { el(main, 'ex-e', 'Dossier inaccessible.'); return stat(); }
+      el(main, 'ex-e', 'Chargement…');
+      const ents = [];
+      try { for await (const e of h.values()) ents.push(e); }
+      catch (err) { if (tok !== rtok) return; main.innerHTML = ''; el(main, 'ex-e', 'Accès refusé : ' + err.message); return; }
+      const lst = ents.filter(e => m(e.name));
+      const info = new Map();
+      await Promise.all(lst.filter(e => e.kind === 'file').slice(0, 300).map(async e => { try { const f = await e.getFile(); info.set(e.name, f); } catch (_) {} }));
+      if (tok !== rtok) return;
+      main.innerHTML = ''; realEnts.clear();
+      const objs = lst.map(e => {
+        const d = e.kind === 'directory', f = info.get(e.name);
+        const enter = () => { const np = loc + '/' + e.name; realH.set(np, e); go(np); };
+        e.__open = d ? enter : () => openReal(e);
+        realEnts.set(e.name, e);
+        const o = { t: d ? 'rd' : 'rf', id: e.name, name: e.name, real: true, icon: d ? '📁' : iconFor(e.name), date: f ? f.lastModified : null, type: d ? 'Dossier de fichiers' : typeOf(e.name), size: f ? f.size : null, open: e.__open };
+        o.menu = () => d ? [['Ouvrir', enter]] : [['Ouvrir / aperçu', () => openReal(e)], ['Importer dans Documents', async () => { try { const n = await importReal(e); if (n) note('Importé : ' + n); } catch (err) { note('Erreur : ' + err.message); } }]];
+        return o;
+      });
+      list(main, objs);
+      cnt = objs.length;
+      if (!cnt) el(main, 'ex-e', 'Ce dossier est vide.');
+      stat();
     }
 
     function draw() {
@@ -338,17 +447,20 @@ OS.register({
         }
       });
       drawPath();
+      $$('.q').placeholder = 'Rechercher dans : ' + (isReal(loc) ? loc.slice(1).split('/').pop() : isDir(loc) ? baseName(loc) : loc);
       $$('.bk').disabled = !hist.length;
       $$('.fw').disabled = !fut.length;
       const editable = !isReal(loc);
       ['.nw', '.nd', '.rn', '.dl', '.cp', '.ct', '.ps'].forEach(s => { $$(s).disabled = !editable; });
       $$('.ps').disabled = !editable || !clip;
       $$('.rd').disabled = !window.showDirectoryPicker;
+      $$('.vd').style.background = view === 'd' ? '#cce8ff' : '';
+      $$('.vi').style.background = view === 'i' ? '#cce8ff' : '';
 
       main.oncontextmenu = e => {
         if (e.target.closest('.ex-f')) return;
         e.preventDefault();
-        const items = [];
+        const items = [['Affichage : Détails', () => setView('d')], ['Affichage : Grandes icônes', () => setView('i')]];
         if (isDir(loc)) {
           items.push(['Nouveau fichier', act.newFile], ['Nouveau dossier', act.newFolder]);
           if (clip) items.push(['Coller', act.paste]);
@@ -366,7 +478,7 @@ OS.register({
         const g = el(main, 'ex-g'); fr.forEach(f => tile(g, f[0], f[1], 'Ce PC'));
         const rec = (OS.fs.d.r || []).filter(k => k in files() && m(dispName(k)));
         el(main, 'ex-h', 'Fichiers récents (' + rec.length + ')');
-        rec.forEach(k => item(main, { t: 'f', id: k, name: dispName(k), icon: iconFor(k), info: (files()[k] || '').length + ' o', where: 'Ce PC\\' + dirOfFile(k).replace(/\//g, '\\') }, { open: () => act.openFile(k), menu: () => fileMenu(k) }));
+        list(main, rec.map(k => fileObj(k, 'Ce PC\\' + dirOfFile(k).replace(/\//g, '\\'))), false);
         c = fr.length + rec.length;
       } else if (loc === 'Ce PC') {
         const fr = F.filter(f => m(f[0]));
@@ -375,14 +487,16 @@ OS.register({
         if (realName && m(realName)) tile(g, realName, '💽', 'Disque réel', '@' + realName);
         c = fr.length + (realName && m(realName) ? 1 : 0);
       } else {
-        const ds = childDirs(loc).filter(p => m(baseName(p))).sort((a, b) => baseName(a).localeCompare(baseName(b), 'fr'));
-        const fs = childFiles(loc).filter(k => m(dispName(k))).sort((a, b) => dispName(a).localeCompare(dispName(b), 'fr'));
-        ds.forEach(p => item(main, { t: 'd', id: p, name: baseName(p), icon: '📁', info: count(p) + ' élément(s)' }, { open: () => go(p), menu: () => dirMenu(p) }));
-        fs.forEach(k => item(main, { t: 'f', id: k, name: dispName(k), icon: iconFor(k), info: (files()[k] || '').length + ' o' }, { open: () => act.openFile(k), menu: () => fileMenu(k) }));
-        c = ds.length + fs.length;
+        const objs = [
+          ...childDirs(loc).filter(p => m(baseName(p))).map(dirObj),
+          ...childFiles(loc).filter(k => m(dispName(k))).map(k => fileObj(k))
+        ];
+        list(main, objs);
+        c = objs.length;
       }
       if (!c) el(main, 'ex-e', 'Ce dossier est vide.');
       cnt = c; stat();
+      if (dirty) { dirty = false; try { writeFs(OS.fs.d); } catch (e) {} }
     }
 
     /* ---------- événements ---------- */
@@ -397,6 +511,8 @@ OS.register({
     $$('.ct').onclick = act.cut;
     $$('.ps').onclick = act.paste;
     $$('.rd').onclick = pickReal;
+    $$('.vd').onclick = () => setView('d');
+    $$('.vi').onclick = () => setView('i');
     $$('.q').oninput = e => { q = e.target.value.toLowerCase(); draw(); };
     box.addEventListener('pointerdown', () => { box.focus({ preventScroll: true }); });
     box.addEventListener('keydown', e => {
