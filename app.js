@@ -1,5 +1,5 @@
 // Pour ajouter une appli : crée apps/ton-appli.js puis ajoute 'ton-appli' ici.
-const APPS = ['about', 'browser', 'calculator', 'explorer', 'minesweeper', 'notepad', 'paint', 'recycle', 'settings', 'steam', 'taskmgr', 'vidplayer'];
+const APPS = ['about', 'browser', 'calculator', 'discord', 'explorer', 'minesweeper', 'notepad', 'paint', 'recycle', 'settings', 'steam', 'taskmgr', 'vidplayer'];
 
 const tryLoad = src => new Promise(ok => {
   const s = document.createElement('script');
